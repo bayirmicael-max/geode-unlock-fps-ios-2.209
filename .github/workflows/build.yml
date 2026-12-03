@@ -11,6 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the mod
+        id: build
         uses: geode-sdk/build-geode-mod@main
         with:
           target: iOS
