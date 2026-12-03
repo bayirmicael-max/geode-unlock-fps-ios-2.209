@@ -15,6 +15,15 @@ jobs:
         uses: geode-sdk/build-geode-mod@main
         with:
           target: iOS
+      - name: Sign iOS dylib inside .geode
+        run: |
+          GEODE_FILE="${{ steps.build.outputs.build-output }}"
+          mkdir -p signed_tmp
+          unzip -q "$GEODE_FILE" -d signed_tmp
+          find signed_tmp -name "*.dylib" -exec codesign --force --sign - {} \;
+          rm -f "$GEODE_FILE"
+          (cd signed_tmp && zip -qr "../$(basename "$GEODE_FILE")" .)
+          mv "$(basename "$GEODE_FILE")" "$GEODE_FILE"
       - uses: actions/upload-artifact@v4
         with:
           name: UnlockFPS-iOS
