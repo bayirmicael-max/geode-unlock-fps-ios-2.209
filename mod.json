@@ -1,0 +1,20 @@
+{
+  "geode": "5.0.0",
+  "gd": {
+    "ios": "2.209"
+  },
+  "id": "bayirmicael.unlock-fps",
+  "name": "Unlock FPS",
+  "version": "v1.0.0",
+  "developer": "bayirmicael",
+  "description": "Unlocks FPS and sets a custom target.",
+  "settings": {
+    "fps": {
+      "type": "int",
+      "name": "Target FPS",
+      "default": 120,
+      "min": 30,
+      "max": 240
+    }
+  }
+}
