@@ -45,7 +45,6 @@ static void initIosFpsHook() {
 
 extern "C" void setIosHardwareTargetFps(int fps) {
     g_desiredIosFps = fps;
-    // Also update any currently active CADisplayLink attached to EAGLView / CCDirector
     dispatch_async(dispatch_get_main_queue(), ^{
         for (UIWindow* window in [UIApplication sharedApplication].windows) {
             UIView* rootView = window.rootViewController.view;
@@ -56,7 +55,9 @@ extern "C" void setIosHardwareTargetFps(int fps) {
                     if ([dl isKindOfClass:[CADisplayLink class]]) {
                         applyDisplayLinkRate((CADisplayLink*)dl);
                     }
-                } @catch (NSException*) {}
+                } @catch (NSException* e) {
+                    (void)e;
+                }
             }
         }
     });
