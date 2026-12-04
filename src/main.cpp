@@ -14,15 +14,37 @@ static constexpr int MAX_FPS = 120;
 
 static bool g_gameReady = false;
 
+static bool getBoolSetting(std::string_view key) {
+    return Mod::get()->getSettingValue< bool >(key);
+}
+
+static int64_t getIntSetting(std::string_view key) {
+    return Mod::get()->getSettingValue< int64_t >(key);
+}
+
+static void setBoolSetting(std::string_view key, bool val) {
+    Mod::get()->setSettingValue< bool >(key, val);
+}
+
+static void setIntSetting(std::string_view key, int64_t val) {
+    Mod::get()->setSettingValue< int64_t >(key, val);
+}
+
+static float getFloatSaved(std::string_view key, float def) {
+    return Mod::get()->getSavedValue< float >(key, def);
+}
+
+static void setFloatSaved(std::string_view key, float val) {
+    Mod::get()->setSavedValue< float >(key, val);
+}
+
 static void applyFpsSettings() {
     if (!g_gameReady) return;
+    if (!Mod::get()) return;
 
-    auto mod = Mod::get();
-    if (!mod) return;
-
-    bool enabled = mod->getSettingValue<bool>("unlock-fps");
-    bool showCounter = mod->getSettingValue<bool>("show-fps-counter");
-    int targetFps = static_cast<int>(mod->getSettingValue<int64_t>("fps"));
+    bool enabled = getBoolSetting("unlock-fps");
+    bool showCounter = getBoolSetting("show-fps-counter");
+    int targetFps = static_cast< int >(getIntSetting("fps"));
     if (targetFps <= 0) targetFps = DEFAULT_FPS;
     targetFps = std::clamp(targetFps, MIN_FPS, MAX_FPS);
 
@@ -43,7 +65,7 @@ static void applyFpsSettings() {
             gm->setGameVariable("0115", true);
             gm->setIntGameVariable("0116", targetFps);
         }
-        double interval = 1.0 / static_cast<double>(targetFps);
+        double interval = 1.0 / static_cast< double >(targetFps);
         if (app) app->setAnimationInterval(interval);
         if (director) director->setAnimationInterval(interval);
         setIosHardwareTargetFps(targetFps);
@@ -72,12 +94,12 @@ protected:
         s_activePopup = this;
 
         int currentFps = std::clamp(
-            static_cast<int>(Mod::get()->getSettingValue<int64_t>("fps")),
+            static_cast< int >(getIntSetting("fps")),
             MIN_FPS,
             MAX_FPS
         );
-        bool enabled = Mod::get()->getSettingValue<bool>("unlock-fps");
-        bool showCounter = Mod::get()->getSettingValue<bool>("show-fps-counter");
+        bool enabled = getBoolSetting("unlock-fps");
+        bool showCounter = getBoolSetting("show-fps-counter");
 
         m_fpsLabel = CCLabelBMFont::create(
             fmt::format("Target FPS: {} {}", currentFps, enabled ? "(ON)" : "(OFF)").c_str(),
@@ -89,7 +111,7 @@ protected:
 
         m_slider = Slider::create(this, menu_selector(FPSQuickPopup::onSliderChanged), 0.8f);
         m_slider->setPosition({m_size.width / 2.f, m_size.height - 90.f});
-        m_slider->setValue(static_cast<float>(currentFps - MIN_FPS) / static_cast<float>(MAX_FPS - MIN_FPS));
+        m_slider->setValue(static_cast< float >(currentFps - MIN_FPS) / static_cast< float >(MAX_FPS - MIN_FPS));
         m_mainLayer->addChild(m_slider);
 
         auto toggleMenu = CCMenu::create();
@@ -153,19 +175,19 @@ protected:
 
     void updateFps(int fps) {
         fps = std::clamp(fps, MIN_FPS, MAX_FPS);
-        Mod::get()->setSettingValue<bool>("unlock-fps", true);
-        Mod::get()->setSettingValue<int64_t>("fps", fps);
+        setBoolSetting("unlock-fps", true);
+        setIntSetting("fps", fps);
         applyFpsSettings();
         if (m_fpsLabel) {
             m_fpsLabel->setString(fmt::format("Target FPS: {} (ON)", fps).c_str());
         }
         if (m_slider) {
-            m_slider->setValue(static_cast<float>(fps - MIN_FPS) / static_cast<float>(MAX_FPS - MIN_FPS));
+            m_slider->setValue(static_cast< float >(fps - MIN_FPS) / static_cast< float >(MAX_FPS - MIN_FPS));
         }
     }
 
     void onSliderChanged(CCObject*) {
-        int fps = MIN_FPS + static_cast<int>(std::round(m_slider->getValue() * (MAX_FPS - MIN_FPS)));
+        int fps = MIN_FPS + static_cast< int >(std::round(m_slider->getValue() * (MAX_FPS - MIN_FPS)));
         updateFps(fps);
     }
 
@@ -174,8 +196,8 @@ protected:
     }
 
     void onToggleCounter(CCObject*) {
-        bool nextVal = !Mod::get()->getSettingValue<bool>("show-fps-counter");
-        Mod::get()->setSettingValue<bool>("show-fps-counter", nextVal);
+        bool nextVal = !getBoolSetting("show-fps-counter");
+        setBoolSetting("show-fps-counter", nextVal);
         applyFpsSettings();
     }
 
@@ -224,8 +246,8 @@ protected:
         this->addChild(m_sprite);
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        float savedX = Mod::get()->getSavedValue<float>("float-btn-x", 28.f);
-        float savedY = Mod::get()->getSavedValue<float>("float-btn-y", winSize.height / 2.f);
+        float savedX = getFloatSaved("float-btn-x", 28.f);
+        float savedY = getFloatSaved("float-btn-y", winSize.height / 2.f);
 
         savedX = std::clamp(savedX, 18.f, winSize.width - 18.f);
         savedY = std::clamp(savedY, 18.f, winSize.height - 18.f);
@@ -278,21 +300,18 @@ protected:
         if (m_isDragging) {
             auto winSize = CCDirector::sharedDirector()->getWinSize();
             float newX = std::clamp(m_btnStart.x + delta.x, 18.f, winSize.width - 18.f);
-            float newY = std::clamp(m_btnStart.y + delta.y, 18.f, winSize.height - 18.f);
-            m_sprite->setPosition({newX, newY});
-        }
-    }
-
-    void ccTouchEnded(CCTouch*, CCEvent*) override {
-        if (!m_isTouching || !m_sprite) return;
-
-        m_sprite->setScale(0.85f);
-        m_isTouching = false;
-
-        if (m_isDragging) {
-            Mod::get()->setSavedValue<float>("float-btn-x", m_sprite->getPositionX());
-            Mod::get()->setSavedValue<float>("float-btn-y", m_sprite->getPositionY());
-        } else {
+float newY = std::clamp(m_btnStart.y + delta.y, 18.f, winSize.height - 18.f);
+m_sprite->setPosition({newX, newY});
+}
+}
+void ccTouchEnded(CCTouch*, CCEvent*) override {
+if (!m_isTouching || !m_sprite) return;
+m_sprite->setScale(0.85f);
+m_isTouching = false;
+if (m_isDragging) {
+setFloatSaved("float-btn-x", m_sprite->getPositionX());
+setFloatSaved("float-btn-y", m_sprite->getPositionY());
+} else {
 FPSQuickPopup::togglePopup();
 }
 m_isDragging = false;
@@ -302,12 +321,12 @@ this->ccTouchEnded(touch, event);
 }
 public:
 void updateAppearance() {
-bool visible = Mod::get()->getSettingValue("show-floating-button");
+bool visible = getBoolSetting("show-floating-button");
 this->setVisible(visible);
-int opacityPct = static_cast(Mod::get()->getSettingValue<int64_t>("floating-button-opacity"));
+int opacityPct = static_cast< int >(getIntSetting("floating-button-opacity"));
 opacityPct = std::clamp(opacityPct, 20, 100);
 if (m_sprite) {
-m_sprite->setOpacity(static_cast(std::round((opacityPct / 100.f) * 255.f)));
+m_sprite->setOpacity(static_cast< GLubyte >(std::round((opacityPct / 100.f) * 255.f)));
 }
 }
 static DraggableFPSButton* create() {
@@ -335,11 +354,11 @@ g_floatingBtn->updateAppearance();
 }
 }
 $on_mod(Loaded) {
-listenForSettingChanges("unlock-fps", { applyFpsSettings(); });
-listenForSettingChanges<int64_t>("fps", { applyFpsSettings(); });
-listenForSettingChanges("show-fps-counter", { applyFpsSettings(); });
-listenForSettingChanges("show-floating-button", { ensureFloatingButton(); });
-listenForSettingChanges<int64_t>("floating-button-opacity", { ensureFloatingButton(); });
+listenForSettingChanges< bool >("unlock-fps",  { applyFpsSettings(); });
+listenForSettingChanges< int64_t >("fps",  { applyFpsSettings(); });
+listenForSettingChanges< bool >("show-fps-counter",  { applyFpsSettings(); });
+listenForSettingChanges< bool >("show-floating-button",  { ensureFloatingButton(); });
+listenForSettingChanges< int64_t >("floating-button-opacity",  { ensureFloatingButton(); });
 }
 class $modify(FPSMenuLayer, MenuLayer) {
 bool init() {
@@ -355,8 +374,8 @@ return true;
 class $modify(UnlockGraphicsOptionsLayer, OptionsLayer) {
 void customSetup() {
 OptionsLayer::customSetup();
-if (!Mod::get()->getSettingValue("unlock-graphics-menu")) return;
-if (auto menu = this->m_mainLayer->getChildByType(0)) {
+if (!getBoolSetting("unlock-graphics-menu")) return;
+if (auto menu = this->m_mainLayer->getChildByType< CCMenu >(0)) {
 auto spr = ButtonSprite::create("Graphics", "goldFont.fnt", "GJ_button_01.png", 0.8f);
 spr->setScale(0.75f);
 auto btn = CCMenuItemSpriteExtra::create(
