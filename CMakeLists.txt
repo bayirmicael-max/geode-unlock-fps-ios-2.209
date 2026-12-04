@@ -1,14 +1,19 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_OSX_ARCHITECTURES "arm64")
 
 project(UnlockFPS VERSION 1.0.0)
 
-add_library(${PROJECT_NAME} SHARED src/main.cpp)
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.mm)
+add_library(${PROJECT_NAME} SHARED ${SOURCES})
+
+if (APPLE)
+    target_link_libraries(${PROJECT_NAME} "-framework QuartzCore" "-framework UIKit")
+endif()
 
 if (NOT DEFINED ENV{GEODE_SDK})
-    message(FATAL_ERROR "Unable to find Geode SDK! Please define the GEODE_SDK environment variable.")
+    message(FATAL_ERROR "Unable to find Geode SDK! Please define GEODE_SDK environment variable to point to Geode")
 else()
     message(STATUS "Found Geode: $ENV{GEODE_SDK}")
 endif()
