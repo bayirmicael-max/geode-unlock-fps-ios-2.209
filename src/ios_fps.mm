@@ -1,17 +1,16 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#include <vector>
+#include <algorithm>
+#include <mutex>
 
 static int g_desiredIosFps = 120;
-static NSHashTable<CADisplayLink*>* g_trackedLinks = nil;
+static std::vector<CADisplayLink*> g_trackedLinks;
+static std::mutex g_linksMutex;
 
-static void trackAndApplyDisplayLink(CADisplayLink* link) {
+static void applyRateToLink(CADisplayLink* link) {
     if (!link) return;
-    if (!g_trackedLinks) {
-        g_trackedLinks = [NSHashTable weakObjectsHashTable];
-    }
-    [g_trackedLinks addObject:link];
-
     float fps = (float)g_desiredIosFps;
     if (fps < 30.0f) fps = 30.0f;
     if (fps > 120.0f) fps = 120.0f;
@@ -23,10 +22,30 @@ static void trackAndApplyDisplayLink(CADisplayLink* link) {
     }
 }
 
-// 1. Hook NSBundle so iOS believes CADisableMinimumFrameDurationOnPhone = YES
+static void trackAndApplyDisplayLink(CADisplayLink* link) {
+    if (!link) return;
+    {
+        std::lock_guard<std::mutex> lock(g_linksMutex);
+        if (std::find(g_trackedLinks.begin(), g_trackedLinks.end(), link) == g_trackedLinks.end()) {
+            g_trackedLinks.push_back(link);
+        }
+    }
+    applyRateToLink(link);
+}
+
+static void untrackDisplayLink(CADisplayLink* link) {
+    if (!link) return;
+    std::lock_guard<std::mutex> lock(g_linksMutex);
+    g_trackedLinks.erase(
+        std::remove(g_trackedLinks.begin(), g_trackedLinks.end(), link),
+        g_trackedLinks.end()
+    );
+}
+
+// 1. Hook NSBundle (all bundles, including LiveContainer + Geometry Dash)
 static id (*orig_objectForInfoDictionaryKey)(id, SEL, NSString*);
 static id hooked_objectForInfoDictionaryKey(NSBundle* self, SEL _cmd, NSString* key) {
-    if (self == [NSBundle mainBundle] && [key isEqualToString:@"CADisableMinimumFrameDurationOnPhone"]) {
+    if ([key isEqualToString:@"CADisableMinimumFrameDurationOnPhone"]) {
         return @YES;
     }
     return orig_objectForInfoDictionaryKey(self, _cmd, key);
@@ -35,19 +54,25 @@ static id hooked_objectForInfoDictionaryKey(NSBundle* self, SEL _cmd, NSString* 
 static NSDictionary* (*orig_infoDictionary)(id, SEL);
 static NSDictionary* hooked_infoDictionary(NSBundle* self, SEL _cmd) {
     NSDictionary* dict = orig_infoDictionary(self, _cmd);
-    if (self == [NSBundle mainBundle] && dict && !dict[@"CADisableMinimumFrameDurationOnPhone"]) {
-        NSMutableDictionary* mutableDict = [dict mutableCopy];
+    if (dict && !dict[@"CADisableMinimumFrameDurationOnPhone"]) {
+        NSMutableDictionary* mutableDict = [[dict mutableCopy] autorelease];
         mutableDict[@"CADisableMinimumFrameDurationOnPhone"] = @YES;
         return mutableDict;
     }
     return dict;
 }
 
-// 2. Hook CADisplayLink methods and track every displayLink instance
+// 2. Hook CADisplayLink lifecycle and frame rate methods
 static void (*orig_addToRunLoop)(id, SEL, NSRunLoop*, NSRunLoopMode);
 static void hooked_addToRunLoop(CADisplayLink* self, SEL _cmd, NSRunLoop* runloop, NSRunLoopMode mode) {
     trackAndApplyDisplayLink(self);
     orig_addToRunLoop(self, _cmd, runloop, mode);
+}
+
+static void (*orig_invalidate)(id, SEL);
+static void hooked_invalidate(CADisplayLink* self, SEL _cmd) {
+    untrackDisplayLink(self);
+    orig_invalidate(self, _cmd);
 }
 
 static void (*orig_setPreferredFramesPerSecond)(id, SEL, NSInteger);
@@ -63,17 +88,15 @@ static void hooked_setPreferredFrameRateRange(CADisplayLink* self, SEL _cmd, CAF
     if (fps > 120.0f) fps = 120.0f;
     CAFrameRateRange forced = CAFrameRateRangeMake(fps, fps, fps);
     orig_setPreferredFrameRateRange(self, _cmd, forced);
-    if (!g_trackedLinks) {
-        g_trackedLinks = [NSHashTable weakObjectsHashTable];
+
+    std::lock_guard<std::mutex> lock(g_linksMutex);
+    if (std::find(g_trackedLinks.begin(), g_trackedLinks.end(), self) == g_trackedLinks.end()) {
+        g_trackedLinks.push_back(self);
     }
-    [g_trackedLinks addObject:self];
 }
 
 __attribute__((constructor))
 static void initIosFpsHook() {
-    g_trackedLinks = [NSHashTable weakObjectsHashTable];
-
-    // Unlock 120Hz ProMotion on iPhone without needing to edit Info.plist
     Class bundleCls = [NSBundle class];
     Method b1 = class_getInstanceMethod(bundleCls, @selector(objectForInfoDictionaryKey:));
     if (b1) {
@@ -86,12 +109,16 @@ static void initIosFpsHook() {
         method_setImplementation(b2, (IMP)hooked_infoDictionary);
     }
 
-    // Hook CADisplayLink
     Class dlCls = [CADisplayLink class];
     Method m1 = class_getInstanceMethod(dlCls, @selector(addToRunLoop:forMode:));
     if (m1) {
         orig_addToRunLoop = (void (*)(id, SEL, NSRunLoop*, NSRunLoopMode))method_getImplementation(m1);
         method_setImplementation(m1, (IMP)hooked_addToRunLoop);
+    }
+    Method mInv = class_getInstanceMethod(dlCls, @selector(invalidate));
+    if (mInv) {
+        orig_invalidate = (void (*)(id, SEL))method_getImplementation(mInv);
+        method_setImplementation(mInv, (IMP)hooked_invalidate);
     }
     Method m2 = class_getInstanceMethod(dlCls, @selector(setPreferredFramesPerSecond:));
     if (m2) {
@@ -110,9 +137,13 @@ static void initIosFpsHook() {
 extern "C" void setIosHardwareTargetFps(int fps) {
     g_desiredIosFps = fps;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!g_trackedLinks) return;
-        for (CADisplayLink* link in [g_trackedLinks allObjects]) {
-            trackAndApplyDisplayLink(link);
+        std::vector<CADisplayLink*> linksCopy;
+        {
+            std::lock_guard<std::mutex> lock(g_linksMutex);
+            linksCopy = g_trackedLinks;
+        }
+        for (CADisplayLink* link : linksCopy) {
+            applyRateToLink(link);
         }
     });
 }
