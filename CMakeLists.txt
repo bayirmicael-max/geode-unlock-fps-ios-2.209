@@ -8,6 +8,8 @@ project(UnlockFPS VERSION 1.0.0)
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.mm)
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
 
+set_source_files_properties(src/ios_fps.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
 if (APPLE)
     target_link_libraries(${PROJECT_NAME} "-framework QuartzCore" "-framework UIKit")
 endif()
