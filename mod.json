@@ -7,18 +7,18 @@
   "name": "Unlock FPS",
   "version": "v1.0.0",
   "developer": "bayirmicael",
-  "description": "Unlocks the hidden Graphics / Video Options menu, sets a custom FPS cap up to 120 FPS on iOS, and adds a draggable QOLMod-style floating button.",
+  "description": "Unlocks the hidden Graphics / Video Options menu, forces 120 FPS on iOS, toggles the top-left FPS display, and adds a draggable floating button.",
   "settings": {
     "unlock-fps": {
       "type": "bool",
       "name": "Enable Custom FPS",
-      "description": "Overrides the default 60 FPS cap with your Target FPS.",
+      "description": "Overrides the 60 FPS cap with your Target FPS.",
       "default": true
     },
     "fps": {
       "type": "int",
       "name": "Target FPS",
-      "description": "Target frame rate (default 120 FPS, capped at 120 FPS).",
+      "description": "Target frame rate (default 120 FPS, max 120 FPS).",
       "default": 120,
       "min": 30,
       "max": 120,
@@ -26,6 +26,12 @@
         "slider": true,
         "input": true
       }
+    },
+    "show-fps-counter": {
+      "type": "bool",
+      "name": "Show Top-Left FPS Display",
+      "description": "Shows or hides Geometry Dash's built-in FPS counter in the upper-left corner.",
+      "default": false
     },
     "show-floating-button": {
       "type": "bool",
