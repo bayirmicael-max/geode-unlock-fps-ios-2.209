@@ -17,7 +17,9 @@ static void applyRateToLink(CADisplayLink* link) {
     if (fps > 120.0f) fps = 120.0f;
 
     if (@available(iOS 15.0, *)) {
-        link.preferredFrameRateRange = CAFrameRateRangeMake(fps, fps, fps);
+        // minimum MUST be <= 60 (e.g. 30.0f) so iOS ProMotion never stalls at 0 FPS
+        float minFps = (fps < 30.0f) ? fps : 30.0f;
+        link.preferredFrameRateRange = CAFrameRateRangeMake(minFps, fps, fps);
     } else {
         link.preferredFramesPerSecond = (NSInteger)fps;
     }
@@ -43,7 +45,6 @@ static void untrackDisplayLink(CADisplayLink* link) {
     );
 }
 
-// Inspect any Objective-C object's ivars to find hidden CADisplayLink* pointers
 static void scanObjectForDisplayLinks(id obj) {
     if (!obj) return;
     Class cls = object_getClass(obj);
@@ -65,14 +66,12 @@ static void scanObjectForDisplayLinks(id obj) {
 }
 
 static void findExistingGDDisplayLinks() {
-    // 1. Cocos2d-x iOS singleton: [CCDirectorCaller sharedDirectorCaller]
     Class callerCls = NSClassFromString(@"CCDirectorCaller");
     if (callerCls && [callerCls respondsToSelector:@selector(sharedDirectorCaller)]) {
         id caller = ((id (*)(id, SEL))objc_msgSend)(callerCls, @selector(sharedDirectorCaller));
         scanObjectForDisplayLinks(caller);
     }
 
-    // 2. Scan UIApplication windows & views (CCEAGLView / EAGLView / Metal view)
     for (UIWindow* window in [UIApplication sharedApplication].windows) {
         scanObjectForDisplayLinks(window);
         UIView* rootView = window.rootViewController.view;
@@ -83,7 +82,6 @@ static void findExistingGDDisplayLinks() {
     }
 }
 
-// Hook CADisplayLink methods for any future links created
 static void (*orig_addToRunLoop)(id, SEL, NSRunLoop*, NSRunLoopMode);
 static void hooked_addToRunLoop(CADisplayLink* self, SEL _cmd, NSRunLoop* runloop, NSRunLoopMode mode) {
     registerLink(self);
@@ -107,7 +105,8 @@ static void hooked_setPreferredFrameRateRange(CADisplayLink* self, SEL _cmd, CAF
     float fps = (float)g_desiredIosFps;
     if (fps < 30.0f) fps = 30.0f;
     if (fps > 120.0f) fps = 120.0f;
-    CAFrameRateRange forced = CAFrameRateRangeMake(fps, fps, fps);
+    float minFps = (fps < 30.0f) ? fps : 30.0f;
+    CAFrameRateRange forced = CAFrameRateRangeMake(minFps, fps, fps);
     orig_setPreferredFrameRateRange(self, _cmd, forced);
     registerLink(self);
 }
