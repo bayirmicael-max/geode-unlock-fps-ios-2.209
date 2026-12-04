@@ -17,13 +17,15 @@ jobs:
           target: iOS
       - name: Sign iOS dylib inside .geode
         run: |
-          GEODE_FILE="${{ steps.build.outputs.build-output }}"
+          OUT_DIR="${{ steps.build.outputs.build-output }}"
+          GEODE_FILE=$(find "$OUT_DIR" -maxdepth 2 -name "*.geode" | head -n 1)
+          echo "Signing: $GEODE_FILE"
           mkdir -p signed_tmp
           unzip -q "$GEODE_FILE" -d signed_tmp
           find signed_tmp -name "*.dylib" -exec codesign --force --sign - {} \;
           rm -f "$GEODE_FILE"
-          (cd signed_tmp && zip -qr "../$(basename "$GEODE_FILE")" .)
-          mv "$(basename "$GEODE_FILE")" "$GEODE_FILE"
+          (cd signed_tmp && zip -qr "$GEODE_FILE" .)
+          rm -rf signed_tmp
       - uses: actions/upload-artifact@v4
         with:
           name: UnlockFPS-iOS
