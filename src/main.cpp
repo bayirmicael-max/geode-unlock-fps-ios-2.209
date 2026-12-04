@@ -13,7 +13,6 @@ using namespace geode::prelude;
 typedef bool SettingBool;
 typedef int64_t SettingInt;
 
-// Defined in your iOS .mm file (weak attribute prevents linker errors if omitted)
 extern "C" void setIosHardwareTargetFps(int fps) __attribute__((weak));
 
 static constexpr int DEFAULT_FPS = 120;
@@ -53,6 +52,74 @@ static void updateHardwareFps(int fps) {
     }
 }
 
+class LiveFPSCounter : public CCNode {
+protected:
+    CCLabelBMFont* m_label = nullptr;
+    int m_frames = 0;
+    float m_elapsed = 0.f;
+
+    bool init() override {
+        if (!CCNode::init()) return false;
+
+        m_label = CCLabelBMFont::create("60 FPS", "chatFont.fnt");
+        if (!m_label) return false;
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        m_label->setAnchorPoint({0.f, 1.f});
+        m_label->setPosition({8.f, winSize.height - 6.f});
+        m_label->setScale(0.75f);
+        m_label->setOpacity(220);
+        this->addChild(m_label);
+
+        this->scheduleUpdate();
+        return true;
+    }
+
+    void update(float dt) override {
+        m_frames++;
+        m_elapsed += dt;
+        if (m_elapsed >= 0.25f) {
+            int realFps = static_cast< int >(std::round(static_cast< float >(m_frames) / m_elapsed));
+            if (m_label) {
+                m_label->setString(fmt::format("{} FPS", realFps).c_str());
+            }
+            m_frames = 0;
+            m_elapsed = 0.f;
+        }
+    }
+
+public:
+    static LiveFPSCounter* create() {
+        auto ret = new LiveFPSCounter();
+        if (ret && ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+};
+
+static void updateLiveFpsOverlay(bool show) {
+    auto overlay = OverlayManager::get();
+    if (!overlay) return;
+
+    auto existing = overlay->getChildByID("ios-live-fps-label"_spr);
+    if (show) {
+        if (!existing) {
+            if (auto counter = LiveFPSCounter::create()) {
+                counter->setID("ios-live-fps-label"_spr);
+                counter->setZOrder(99);
+                overlay->addChild(counter);
+            }
+        } else {
+            existing->setVisible(true);
+        }
+    } else if (existing) {
+        existing->setVisible(false);
+    }
+}
+
 static void applyFpsSettings() {
     if (!g_gameReady || !Mod::get() || g_applyingFps) return;
     g_applyingFps = true;
@@ -67,19 +134,15 @@ static void applyFpsSettings() {
     auto app = CCApplication::sharedApplication();
     auto director = CCDirector::sharedDirector();
 
-    // Native GD 2.2 Show FPS toggle ("0115" is Show FPS, "0116" is Custom FPS value)
     if (gm) {
         gm->setGameVariable("0115", showCounter);
     }
-    if (director) {
-        director->setDisplayStats(showCounter);
-    }
+    updateLiveFpsOverlay(showCounter);
 
     int effectiveFps = enabled ? targetFps : 60;
     double interval = 1.0 / static_cast< double >(effectiveFps);
 
     if (gm) {
-        // "0030" = VSync, "0116" = Custom FPS target integer in GD 2.2
         gm->setGameVariable("0030", !enabled);
         gm->setIntGameVariable("0116", effectiveFps);
         gm->updateCustomFPS();
@@ -138,7 +201,6 @@ protected:
         auto toggleMenu = CCMenu::create();
         toggleMenu->setPosition({m_size.width / 2.f, m_size.height - 134.f});
 
-        // Left toggle: Unlock FPS ON/OFF
         m_unlockToggle = CCMenuItemToggler::createWithStandardSprites(
             this,
             menu_selector(FPSQuickPopup::onToggleUnlock),
@@ -154,7 +216,6 @@ protected:
         unlockLabel->setPosition({-107.f, 0.f});
         toggleMenu->addChild(unlockLabel);
 
-        // Right toggle: Native Show FPS ON/OFF
         m_counterToggle = CCMenuItemToggler::createWithStandardSprites(
             this,
             menu_selector(FPSQuickPopup::onToggleCounter),
@@ -257,63 +318,55 @@ protected:
     }
 
     void onToggleCounter(CCObject* sender) {
-        auto toggler = static_cast< CCMenuItemToggler* >(sender);
-        bool nextVal = toggler ? !toggler->isToggled() : !getBoolSetting("show-fps-counter");
-        setBoolSetting("show-fps-counter", nextVal);
-        applyFpsSettings();
-    }
-
-    void onOptions(CCObject*) {
-        if (auto scene = CCDirector::sharedDirector()->getRunningScene()) {
-            if (auto layer = OptionsLayer::create()) {
-                scene->addChild(layer, 100);
-            }
-        }
-    }
-
+auto toggler = static_cast< CCMenuItemToggler* >(sender);
+bool nextVal = toggler ? !toggler->isToggled() : !getBoolSetting("show-fps-counter");
+setBoolSetting("show-fps-counter", nextVal);
+applyFpsSettings();
+}
+void onOptions(CCObject*) {
+if (auto scene = CCDirector::sharedDirector()->getRunningScene()) {
+if (auto layer = OptionsLayer::create()) {
+scene->addChild(layer, 100);
+}
+}
+}
 public:
-    static FPSQuickPopup* create() {
-        auto ret = new FPSQuickPopup();
-        if (ret && ret->init()) {
-            ret->autorelease();
-            return ret;
-        }
-        delete ret;
-        return nullptr;
-    }
-
-    static void togglePopup() {
-        if (s_activePopup) {
-            s_activePopup->onClose(nullptr);
-            return;
-        }
-        if (auto popup = FPSQuickPopup::create()) {
-            popup->show();
-        }
-    }
+static FPSQuickPopup* create() {
+auto ret = new FPSQuickPopup();
+if (ret && ret->init()) {
+ret->autorelease();
+return ret;
+}
+delete ret;
+return nullptr;
+}
+static void togglePopup() {
+if (s_activePopup) {
+s_activePopup->onClose(nullptr);
+return;
+}
+if (auto popup = FPSQuickPopup::create()) {
+popup->show();
+}
+}
 };
-
 class DraggableFPSButton : public CCLayer {
 protected:
-    CircleButtonSprite* m_sprite = nullptr;
-    CCPoint m_touchStart = CCPointZero;
-    CCPoint m_btnStart = CCPointZero;
-    bool m_isDragging = false;
-    bool m_isTouching = false;
-
-    bool init() override {
-        if (!CCLayer::init()) return false;
-
-        m_sprite = CircleButtonSprite::createWithSpriteFrameName(
-            "GJ_timeIcon_001.png",
-            1.0f,
-            CircleBaseColor::Green,
-            CircleBaseSize::Small
-        );
-        if (!m_sprite) return false;
-
-        m_sprite->setScale(0.85f);
-
+CircleButtonSprite* m_sprite = nullptr;
+CCPoint m_touchStart = CCPointZero;
+CCPoint m_btnStart = CCPointZero;
+bool m_isDragging = false;
+bool m_isTouching = false;
+bool init() override {
+if (!CCLayer::init()) return false;
+m_sprite = CircleButtonSprite::createWithSpriteFrameName(
+"GJ_timeIcon_001.png",
+1.0f,
+CircleBaseColor::Green,
+CircleBaseSize::Small
+);
+if (!m_sprite) return false;
+m_sprite->setScale(0.85f);
 this->addChild(m_sprite);
 auto winSize = CCDirector::sharedDirector()->getWinSize();
 float savedX = std::clamp(getFloatSaved("float-btn-x", 28.f), 18.f, winSize.width - 18.f);
@@ -397,7 +450,6 @@ overlay->addChild(btn);
 }
 }
 }
-// Prevent GD from resetting animation interval back to 60 FPS during transitions
 class $modify(FPSDirector, CCDirector) {
 void setAnimationInterval(double interval) override {
 if (g_gameReady && Mod::get() && !g_applyingFps && getBoolSetting("unlock-fps")) {
