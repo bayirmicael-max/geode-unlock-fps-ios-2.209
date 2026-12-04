@@ -6,6 +6,8 @@
 
 using namespace geode::prelude;
 
+extern "C" void setIosHardwareTargetFps(int fps);
+
 static constexpr int DEFAULT_FPS = 120;
 static constexpr int MIN_FPS = 30;
 static constexpr int MAX_FPS = 120;
@@ -13,29 +15,53 @@ static constexpr int MAX_FPS = 120;
 static void applyFpsSettings() {
     auto mod = Mod::get();
     bool enabled = mod->getSettingValue<bool>("unlock-fps");
+    bool showCounter = mod->getSettingValue<bool>("show-fps-counter");
     int targetFps = static_cast<int>(mod->getSettingValue<int64_t>("fps"));
     if (targetFps <= 0) targetFps = DEFAULT_FPS;
     targetFps = std::clamp(targetFps, MIN_FPS, MAX_FPS);
 
     auto gm = GameManager::sharedState();
+    auto app = CCApplication::sharedApplication();
+    auto director = CCDirector::sharedDirector();
+
+    // Toggle GD's upper-left FPS display
+    gm->setGameVariable("0116", showCounter);
+    if (director) {
+        director->setDisplayStats(showCounter);
+    }
+
     if (enabled) {
+        // 0030 = Vertical Sync (must be OFF for custom FPS), 0115 = Unlock FPS
+        gm->setGameVariable("0030", false);
         gm->setGameVariable("0115", true);
-        gm->setIntGameVariable("0116", targetFps);
-        CCDirector::sharedDirector()->setAnimationInterval(1.0 / static_cast<double>(targetFps));
+        gm->m_customFPSTarget = targetFps;
+        gm->updateCustomFPS();
+
+        double interval = 1.0 / static_cast<double>(targetFps);
+        if (app) app->setAnimationInterval(interval);
+        if (director) director->setAnimationInterval(interval);
+        setIosHardwareTargetFps(targetFps);
     } else {
         gm->setGameVariable("0115", false);
-        CCDirector::sharedDirector()->setAnimationInterval(1.0 / 60.0);
+        if (app) app->setAnimationInterval(1.0 / 60.0);
+        if (director) director->setAnimationInterval(1.0 / 60.0);
+        setIosHardwareTargetFps(60);
     }
 }
+
+class FPSQuickPopup;
+static FPSQuickPopup* s_activePopup = nullptr;
 
 class FPSQuickPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_fpsLabel = nullptr;
     Slider* m_slider = nullptr;
+    CCMenuItemToggler* m_counterToggle = nullptr;
 
     bool init() override {
-        if (!Popup::init(300.f, 200.f)) return false;
+        if (!Popup::init(310.f, 225.f)) return false;
         this->setTitle("Unlock FPS (iOS)");
+        s_activePopup = this;
 
         int currentFps = std::clamp(
             static_cast<int>(Mod::get()->getSettingValue<int64_t>("fps")),
@@ -43,23 +69,46 @@ protected:
             MAX_FPS
         );
         bool enabled = Mod::get()->getSettingValue<bool>("unlock-fps");
+        bool showCounter = Mod::get()->getSettingValue<bool>("show-fps-counter");
 
         m_fpsLabel = CCLabelBMFont::create(
             fmt::format("Target FPS: {} {}", currentFps, enabled ? "(ON)" : "(OFF)").c_str(),
             "bigFont.fnt"
         );
         m_fpsLabel->setScale(0.55f);
-        m_fpsLabel->setPosition({m_size.width / 2.f, m_size.height - 58.f});
+        m_fpsLabel->setPosition({m_size.width / 2.f, m_size.height - 56.f});
         m_mainLayer->addChild(m_fpsLabel);
 
         m_slider = Slider::create(this, menu_selector(FPSQuickPopup::onSliderChanged), 0.8f);
-        m_slider->setPosition({m_size.width / 2.f, m_size.height - 95.f});
+        m_slider->setPosition({m_size.width / 2.f, m_size.height - 90.f});
         m_slider->setValue(static_cast<float>(currentFps - MIN_FPS) / static_cast<float>(MAX_FPS - MIN_FPS));
         m_mainLayer->addChild(m_slider);
 
+        // Toggle row for Top-Left FPS Display
+        auto toggleMenu = CCMenu::create();
+        toggleMenu->setPosition({m_size.width / 2.f, m_size.height - 128.f});
+
+        m_counterToggle = CCMenuItemToggler::createWithStandardSprites(
+            this,
+            menu_selector(FPSQuickPopup::onToggleCounter),
+            0.7f
+        );
+        m_counterToggle->toggle(showCounter);
+        m_counterToggle->setPosition({-85.f, 0.f});
+        toggleMenu->addChild(m_counterToggle);
+
+        auto toggleLabel = CCLabelBMFont::create("Show Top-Left FPS", "bigFont.fnt");
+        toggleLabel->setScale(0.45f);
+        toggleLabel->setAnchorPoint({0.f, 0.5f});
+        toggleLabel->setPosition({-65.f, 0.f});
+        toggleMenu->addChild(toggleLabel);
+
+        m_mainLayer->addChild(toggleMenu);
+
+        // Bottom Preset & Graphics Buttons
         auto btnMenu = CCMenu::create();
-        btnMenu->setPosition({m_size.width / 2.f, 48.f});
-        btnMenu->setContentSize({270.f, 40.f});
+        btnMenu->setPosition({m_size.width / 2.f, 42.f});
+        btnMenu->setContentSize({280.f, 40.f});
         btnMenu->setLayout(
             RowLayout::create()
                 ->setGap(8.f)
@@ -89,6 +138,13 @@ protected:
         return true;
     }
 
+    void onClose(CCObject* sender) override {
+        if (s_activePopup == this) {
+            s_activePopup = nullptr;
+        }
+        Popup::onClose(sender);
+    }
+
     void updateFps(int fps) {
         fps = std::clamp(fps, MIN_FPS, MAX_FPS);
         Mod::get()->setSettingValue<bool>("unlock-fps", true);
@@ -111,6 +167,12 @@ protected:
         updateFps(sender->getTag());
     }
 
+    void onToggleCounter(CCObject*) {
+        bool nextVal = !Mod::get()->getSettingValue<bool>("show-fps-counter");
+        Mod::get()->setSettingValue<bool>("show-fps-counter", nextVal);
+        applyFpsSettings();
+    }
+
     void onGraphics(CCObject*) {
         if (auto layer = VideoOptionsLayer::create()) {
             layer->show();
@@ -118,14 +180,18 @@ protected:
     }
 
 public:
-    static FPSQuickPopup* create() {
+    static void togglePopup() {
+        if (s_activePopup) {
+            s_activePopup->onClose(nullptr);
+            return;
+        }
         auto ret = new FPSQuickPopup();
         if (ret && ret->init()) {
             ret->autorelease();
-            return ret;
+            ret->show();
+        } else {
+            delete ret;
         }
-        delete ret;
-        return nullptr;
     }
 };
 
@@ -215,90 +281,79 @@ protected:
             Mod::get()->setSavedValue<float>("float-btn-x", m_sprite->getPositionX());
             Mod::get()->setSavedValue<float>("float-btn-y", m_sprite->getPositionY());
         } else {
-            if (auto popup = FPSQuickPopup::create()) {
-                popup->show();
-            }
+            FPSQuickPopup::togglePopup();
         }
         m_isDragging = false;
     }
 
     void ccTouchCancelled(CCTouch* touch, CCEvent* event) override {
-        this->ccTouchEnded(touch, event);
-    }
-
+this->ccTouchEnded(touch, event);
+}
 public:
-    void updateAppearance() {
-        bool visible = Mod::get()->getSettingValue<bool>("show-floating-button");
-        this->setVisible(visible);
-
-        int opacityPct = static_cast<int>(Mod::get()->getSettingValue<int64_t>("floating-button-opacity"));
-        opacityPct = std::clamp(opacityPct, 20, 100);
-        if (m_sprite) {
-            m_sprite->setOpacity(static_cast<GLubyte>(std::round((opacityPct / 100.f) * 255.f)));
-        }
-    }
-
-    static DraggableFPSButton* create() {
-        auto ret = new DraggableFPSButton();
-        if (ret && ret->init()) {
-            ret->autorelease();
-            return ret;
-        }
-        delete ret;
-        return nullptr;
-    }
+void updateAppearance() {
+bool visible = Mod::get()->getSettingValue("show-floating-button");
+this->setVisible(visible);
+int opacityPct = static_cast(Mod::get()->getSettingValue<int64_t>("floating-button-opacity"));
+opacityPct = std::clamp(opacityPct, 20, 100);
+if (m_sprite) {
+m_sprite->setOpacity(static_cast(std::round((opacityPct / 100.f) * 255.f)));
+}
+}
+static DraggableFPSButton* create() {
+auto ret = new DraggableFPSButton();
+if (ret && ret->init()) {
+ret->autorelease();
+return ret;
+}
+delete ret;
+return nullptr;
+}
 };
-
 static DraggableFPSButton* g_floatingBtn = nullptr;
-
 static void ensureFloatingButton() {
-    if (!g_floatingBtn) {
-        if (auto btn = DraggableFPSButton::create()) {
-            g_floatingBtn = btn;
-            OverlayManager::get()->addChild(btn, 100);
-        }
-    } else {
-        g_floatingBtn->updateAppearance();
-    }
+if (!g_floatingBtn) {
+if (auto btn = DraggableFPSButton::create()) {
+g_floatingBtn = btn;
+OverlayManager::get()->addChild(btn, 100);
 }
-
+} else {
+g_floatingBtn->updateAppearance();
+}
+}
 $on_mod(Loaded) {
-    applyFpsSettings();
-    listenForSettingChanges<bool>("unlock-fps", [](bool) { applyFpsSettings(); });
-    listenForSettingChanges<int64_t>("fps", [](int64_t) { applyFpsSettings(); });
-    listenForSettingChanges<bool>("show-floating-button", [](bool) { ensureFloatingButton(); });
-    listenForSettingChanges<int64_t>("floating-button-opacity", [](int64_t) { ensureFloatingButton(); });
+applyFpsSettings();
+listenForSettingChanges("unlock-fps",  { applyFpsSettings(); });
+listenForSettingChanges<int64_t>("fps",  { applyFpsSettings(); });
+listenForSettingChanges("show-fps-counter",  { applyFpsSettings(); });
+listenForSettingChanges("show-floating-button",  { ensureFloatingButton(); });
+listenForSettingChanges<int64_t>("floating-button-opacity",  { ensureFloatingButton(); });
 }
-
 class $modify(FPSMenuLayer, MenuLayer) {
-    bool init() {
-        if (!MenuLayer::init()) return false;
-        applyFpsSettings();
-        ensureFloatingButton();
-        return true;
-    }
+bool init() {
+if (!MenuLayer::init()) return false;
+applyFpsSettings();
+ensureFloatingButton();
+return true;
+}
 };
-
 class $modify(UnlockGraphicsOptionsLayer, OptionsLayer) {
-    void customSetup() {
-        OptionsLayer::customSetup();
-        if (!Mod::get()->getSettingValue<bool>("unlock-graphics-menu")) return;
-
-        if (auto menu = this->m_mainLayer->getChildByType<CCMenu>(0)) {
-            auto spr = ButtonSprite::create("Graphics", "goldFont.fnt", "GJ_button_01.png", 0.8f);
-            spr->setScale(0.75f);
-            auto btn = CCMenuItemSpriteExtra::create(
-                spr, this, menu_selector(UnlockGraphicsOptionsLayer::onOpenVideoOptions)
-            );
-            btn->setID("graphics-button"_spr);
-            menu->addChild(btn);
-            menu->updateLayout();
-        }
-    }
-
-    void onOpenVideoOptions(CCObject*) {
-        if (auto layer = VideoOptionsLayer::create()) {
-            layer->show();
-        }
-    }
+void customSetup() {
+OptionsLayer::customSetup();
+if (!Mod::get()->getSettingValue("unlock-graphics-menu")) return;
+if (auto menu = this->m_mainLayer->getChildByType(0)) {
+auto spr = ButtonSprite::create("Graphics", "goldFont.fnt", "GJ_button_01.png", 0.8f);
+spr->setScale(0.75f);
+auto btn = CCMenuItemSpriteExtra::create(
+spr, this, menu_selector(UnlockGraphicsOptionsLayer::onOpenVideoOptions)
+);
+btn->setID("graphics-button"_spr);
+menu->addChild(btn);
+menu->updateLayout();
+}
+}
+void onOpenVideoOptions(CCObject*) {
+if (auto layer = VideoOptionsLayer::create()) {
+layer->show();
+}
+}
 };
