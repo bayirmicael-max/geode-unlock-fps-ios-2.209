@@ -12,8 +12,14 @@ static constexpr int DEFAULT_FPS = 120;
 static constexpr int MIN_FPS = 30;
 static constexpr int MAX_FPS = 120;
 
+static bool g_gameReady = false;
+
 static void applyFpsSettings() {
+    if (!g_gameReady) return;
+
     auto mod = Mod::get();
+    if (!mod) return;
+
     bool enabled = mod->getSettingValue<bool>("unlock-fps");
     bool showCounter = mod->getSettingValue<bool>("show-fps-counter");
     int targetFps = static_cast<int>(mod->getSettingValue<int64_t>("fps"));
@@ -24,25 +30,28 @@ static void applyFpsSettings() {
     auto app = CCApplication::sharedApplication();
     auto director = CCDirector::sharedDirector();
 
-    // Toggle GD's upper-left FPS display
-    gm->setGameVariable("0116", showCounter);
+    if (gm) {
+        gm->setGameVariable("0116", showCounter);
+    }
     if (director) {
         director->setDisplayStats(showCounter);
     }
 
     if (enabled) {
-        // 0030 = Vertical Sync (must be OFF for custom FPS), 0115 = Unlock FPS
-        gm->setGameVariable("0030", false);
-        gm->setGameVariable("0115", true);
-        gm->m_customFPSTarget = targetFps;
-        gm->updateCustomFPS();
-
+        if (gm) {
+            gm->setGameVariable("0030", false);
+            gm->setGameVariable("0115", true);
+            gm->m_customFPSTarget = targetFps;
+            gm->updateCustomFPS();
+        }
         double interval = 1.0 / static_cast<double>(targetFps);
         if (app) app->setAnimationInterval(interval);
         if (director) director->setAnimationInterval(interval);
         setIosHardwareTargetFps(targetFps);
     } else {
-        gm->setGameVariable("0115", false);
+        if (gm) {
+            gm->setGameVariable("0115", false);
+        }
         if (app) app->setAnimationInterval(1.0 / 60.0);
         if (director) director->setAnimationInterval(1.0 / 60.0);
         setIosHardwareTargetFps(60);
@@ -84,7 +93,6 @@ protected:
         m_slider->setValue(static_cast<float>(currentFps - MIN_FPS) / static_cast<float>(MAX_FPS - MIN_FPS));
         m_mainLayer->addChild(m_slider);
 
-        // Toggle row for Top-Left FPS Display
         auto toggleMenu = CCMenu::create();
         toggleMenu->setPosition({m_size.width / 2.f, m_size.height - 128.f});
 
@@ -105,7 +113,6 @@ protected:
 
         m_mainLayer->addChild(toggleMenu);
 
-        // Bottom Preset & Graphics Buttons
         auto btnMenu = CCMenu::create();
         btnMenu->setPosition({m_size.width / 2.f, 42.f});
         btnMenu->setContentSize({280.f, 40.f});
@@ -212,6 +219,8 @@ protected:
             CircleBaseColor::Green,
             CircleBaseSize::Small
         );
+        if (!m_sprite) return false;
+
         m_sprite->setScale(0.85f);
         this->addChild(m_sprite);
 
@@ -233,11 +242,15 @@ protected:
     }
 
     void registerWithTouchDispatcher() override {
-        CCDirector::sharedDirector()->getTouchDispatcher()->addTargetedDelegate(this, -500, true);
+        if (auto director = CCDirector::sharedDirector()) {
+            if (auto dispatcher = director->getTouchDispatcher()) {
+                dispatcher->addTargetedDelegate(this, -500, true);
+            }
+        }
     }
 
     bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
-        if (!this->isVisible() || !m_sprite) return false;
+        if (!this->isVisible() || !m_sprite || !touch) return false;
 
         CCPoint touchPos = this->convertToNodeSpace(touch->getLocation());
         float radius = (m_sprite->getContentSize().width * m_sprite->getScale()) * 0.55f;
@@ -254,7 +267,7 @@ protected:
     }
 
     void ccTouchMoved(CCTouch* touch, CCEvent*) override {
-        if (!m_isTouching || !m_sprite) return;
+        if (!m_isTouching || !m_sprite || !touch) return;
 
         CCPoint touchPos = this->convertToNodeSpace(touch->getLocation());
         CCPoint delta = touchPos - m_touchStart;
@@ -279,14 +292,13 @@ protected:
 
         if (m_isDragging) {
             Mod::get()->setSavedValue<float>("float-btn-x", m_sprite->getPositionX());
-            Mod::get()->setSavedValue<float>("float-btn-y", m_sprite->getPositionY());
-        } else {
-            FPSQuickPopup::togglePopup();
-        }
-        m_isDragging = false;
-    }
-
-    void ccTouchCancelled(CCTouch* touch, CCEvent* event) override {
+Mod::get()->setSavedValue("float-btn-y", m_sprite->getPositionY());
+} else {
+FPSQuickPopup::togglePopup();
+}
+m_isDragging = false;
+}
+void ccTouchCancelled(CCTouch* touch, CCEvent* event) override {
 this->ccTouchEnded(touch, event);
 }
 public:
@@ -311,17 +323,20 @@ return nullptr;
 };
 static DraggableFPSButton* g_floatingBtn = nullptr;
 static void ensureFloatingButton() {
+if (!g_gameReady) return;
 if (!g_floatingBtn) {
+if (auto overlay = OverlayManager::get()) {
 if (auto btn = DraggableFPSButton::create()) {
 g_floatingBtn = btn;
-OverlayManager::get()->addChild(btn, 100);
+overlay->addChild(btn, 100);
+}
 }
 } else {
 g_floatingBtn->updateAppearance();
 }
 }
 $on_mod(Loaded) {
-applyFpsSettings();
+// Only register listeners here; defer actual execution until MenuLayer::init()
 listenForSettingChanges("unlock-fps",  { applyFpsSettings(); });
 listenForSettingChanges<int64_t>("fps",  { applyFpsSettings(); });
 listenForSettingChanges("show-fps-counter",  { applyFpsSettings(); });
@@ -331,8 +346,11 @@ listenForSettingChanges<int64_t>("floating-button-opacity",  { ensureFloatingBut
 class $modify(FPSMenuLayer, MenuLayer) {
 bool init() {
 if (!MenuLayer::init()) return false;
+Loader::get()->queueInMainThread([] {
+g_gameReady = true;
 applyFpsSettings();
 ensureFloatingButton();
+});
 return true;
 }
 };
